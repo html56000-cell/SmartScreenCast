@@ -7,8 +7,8 @@ import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -20,7 +20,6 @@ public class MainActivity extends AppCompatActivity {
 
     private static final int PICK_MEDIA_REQUEST = 101;
     private TextView statusText;
-    private Button shareSelectedBtn;
     private Uri selectedUri;
 
     @Override
@@ -48,22 +47,14 @@ public class MainActivity extends AppCompatActivity {
 
         Button castBtn = new Button(this);
         castBtn.setText("Start Screen Cast");
-        castBtn.setOnClickListener(v -> {
-            statusText.setText("Screen Cast selected");
-            Toast.makeText(this, "Screen Cast selected", Toast.LENGTH_SHORT).show();
-        });
+        castBtn.setOnClickListener(v -> openCastSettings());
 
         Button mediaBtn = new Button(this);
         mediaBtn.setText("Share Media");
         mediaBtn.setOnClickListener(v -> openGalleryOrFiles());
 
-        shareSelectedBtn = new Button(this);
-        shareSelectedBtn.setText("Share Selected File");
-        shareSelectedBtn.setVisibility(View.GONE);
-        shareSelectedBtn.setOnClickListener(v -> shareChosenMedia());
-
         statusText = new TextView(this);
-        statusText.setText("Tap Share Media to open gallery");
+        statusText.setText("Ready for TV / Media");
         statusText.setTextSize(14f);
         statusText.setTextColor(Color.BLUE);
         statusText.setGravity(Gravity.CENTER);
@@ -73,10 +64,26 @@ public class MainActivity extends AppCompatActivity {
         layout.addView(wifiStatus);
         layout.addView(castBtn);
         layout.addView(mediaBtn);
-        layout.addView(shareSelectedBtn);
         layout.addView(statusText);
 
         setContentView(layout);
+    }
+
+    private void openCastSettings() {
+        try {
+            Intent castIntent = new Intent(Settings.ACTION_CAST_SETTINGS);
+            startActivity(castIntent);
+            statusText.setText("Opened Cast settings for TV");
+        } catch (Exception e) {
+            try {
+                Intent displayIntent = new Intent(Settings.ACTION_DISPLAY_SETTINGS);
+                startActivity(displayIntent);
+                statusText.setText("Opened Display settings");
+            } catch (Exception ex) {
+                statusText.setText("Cast settings not supported on this device");
+                Toast.makeText(this, "Cast settings unavailable", Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     private void openGalleryOrFiles() {
@@ -91,23 +98,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void shareChosenMedia() {
-        if (selectedUri == null) {
-            Toast.makeText(this, "Please select a file first", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        try {
-            Intent shareIntent = new Intent(Intent.ACTION_SEND);
-            shareIntent.setType("*/*");
-            shareIntent.putExtra(Intent.EXTRA_STREAM, selectedUri);
-            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(shareIntent, "Share File"));
-        } catch (Exception e) {
-            statusText.setText("Share error: " + e.getMessage());
-            Toast.makeText(this, "Cannot share file", Toast.LENGTH_SHORT).show();
-        }
-    }
-
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -115,8 +105,7 @@ public class MainActivity extends AppCompatActivity {
             Uri uri = data.getData();
             if (uri != null) {
                 selectedUri = uri;
-                statusText.setText("Selected: " + uri.getLastPathSegment());
-                shareSelectedBtn.setVisibility(View.VISIBLE);
+                statusText.setText("Ready for TV: " + uri.getLastPathSegment());
             }
         }
     }
