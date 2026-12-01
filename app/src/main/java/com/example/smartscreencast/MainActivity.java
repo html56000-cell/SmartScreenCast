@@ -50,9 +50,11 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_TV_IP = "saved_tv_ip";
 
     private TextView wifiStatus;
+    private TextView projectModeText;
     private TextView statusText;
     private EditText tvIpInput;
     private ImageView previewImage;
+    private Button projectModeBtn;
     private Button clearSelectionBtn;
     private Button localLinkBtn;
     private Button copyLinkBtn;
@@ -62,6 +64,12 @@ public class MainActivity extends AppCompatActivity {
     private String selectedMimeType = "application/octet-stream";
     private String currentServerUrl = "";
     private long mediaVersion = 0L;
+    private int projectModeIndex = 0;
+    private final String[] projectModes = {
+        "Duplicate (Browser Auto-Sync)",
+        "Cast Only (System Display)",
+        "Media Link (Manual / TV Browser)"
+    };
 
     private ServerSocket serverSocket;
     private volatile boolean isServerRunning = false;
@@ -98,6 +106,17 @@ public class MainActivity extends AppCompatActivity {
             wifiStatus.setText(getWifiAndIpText());
             statusText.setText("Network & IP updated");
         });
+
+        projectModeText = new TextView(this);
+        projectModeText.setText("Project Mode: " + projectModes[projectModeIndex]);
+        projectModeText.setTextSize(14f);
+        projectModeText.setTextColor(Color.BLACK);
+        projectModeText.setGravity(Gravity.CENTER);
+        projectModeText.setPadding(0, 12, 0, 6);
+
+        projectModeBtn = new Button(this);
+        projectModeBtn.setText("Switch Project Mode (Win+P Style)");
+        projectModeBtn.setOnClickListener(v -> cycleProjectMode());
 
         tvIpInput = new EditText(this);
         tvIpInput.setHint("Enter TV IP (e.g. 192.168.1.50)");
@@ -162,6 +181,8 @@ public class MainActivity extends AppCompatActivity {
         layout.addView(title);
         layout.addView(wifiStatus);
         layout.addView(refreshNetBtn);
+        layout.addView(projectModeText);
+        layout.addView(projectModeBtn);
         layout.addView(tvIpInput);
         layout.addView(testTvBtn);
         layout.addView(castBtn);
@@ -174,6 +195,27 @@ public class MainActivity extends AppCompatActivity {
 
         scrollView.addView(layout);
         setContentView(scrollView);
+    }
+
+    private void cycleProjectMode() {
+        projectModeIndex = (projectModeIndex + 1) % projectModes.length;
+        String mode = projectModes[projectModeIndex];
+        projectModeText.setText("Project Mode: " + mode);
+
+        if (projectModeIndex == 0) {
+            statusText.setText("Duplicate Mode: Browser auto-syncs selected media");
+            if (selectedUri != null && !isServerRunning) {
+                String phoneIp = getLocalIpv4Address();
+                if (phoneIp != null) {
+                    startLocalMediaServer(phoneIp);
+                }
+            }
+        } else if (projectModeIndex == 1) {
+            statusText.setText("Cast Only Mode: Opening system Cast/Display settings");
+            openCastSettings();
+        } else {
+            statusText.setText("Media Link Mode: Ready for browser link");
+        }
     }
 
     private void copyCurrentLink() {
