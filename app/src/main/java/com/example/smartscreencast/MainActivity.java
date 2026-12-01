@@ -8,27 +8,20 @@ import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
 public class MainActivity extends AppCompatActivity {
 
-    private TextView selectedMediaText;
-
-    private final ActivityResultLauncher<String> pickMediaLauncher =
-        registerForActivityResult(new ActivityResultContracts.GetContent(), (Uri uri) -> {
-            if (uri != null) {
-                selectedMediaText.setText("Selected: " + uri.getLastPathSegment());
-                Toast.makeText(this, "Media selected", Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, "No media selected", Toast.LENGTH_SHORT).show();
-            }
-        });
+    private static final int PICK_MEDIA_REQUEST = 101;
+    private TextView statusText;
+    private Button shareSelectedBtn;
+    private Uri selectedUri;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,32 +44,81 @@ public class MainActivity extends AppCompatActivity {
         wifiStatus.setTextSize(15f);
         wifiStatus.setTextColor(Color.DKGRAY);
         wifiStatus.setGravity(Gravity.CENTER);
-        wifiStatus.setPadding(0, 20, 0, 30);
+        wifiStatus.setPadding(0, 16, 0, 28);
 
         Button castBtn = new Button(this);
         castBtn.setText("Start Screen Cast");
-        castBtn.setOnClickListener(v ->
-            Toast.makeText(this, "Screen Cast coming in next step", Toast.LENGTH_SHORT).show()
-        );
+        castBtn.setOnClickListener(v -> {
+            statusText.setText("Screen Cast selected");
+            Toast.makeText(this, "Screen Cast selected", Toast.LENGTH_SHORT).show();
+        });
 
         Button mediaBtn = new Button(this);
         mediaBtn.setText("Share Media");
-        mediaBtn.setOnClickListener(v -> pickMediaLauncher.launch("*/*"));
+        mediaBtn.setOnClickListener(v -> openGalleryOrFiles());
 
-        selectedMediaText = new TextView(this);
-        selectedMediaText.setText("No media selected yet");
-        selectedMediaText.setTextSize(14f);
-        selectedMediaText.setTextColor(Color.BLUE);
-        selectedMediaText.setGravity(Gravity.CENTER);
-        selectedMediaText.setPadding(0, 24, 0, 0);
+        shareSelectedBtn = new Button(this);
+        shareSelectedBtn.setText("Share Selected File");
+        shareSelectedBtn.setVisibility(View.GONE);
+        shareSelectedBtn.setOnClickListener(v -> shareChosenMedia());
+
+        statusText = new TextView(this);
+        statusText.setText("Tap Share Media to open gallery");
+        statusText.setTextSize(14f);
+        statusText.setTextColor(Color.BLUE);
+        statusText.setGravity(Gravity.CENTER);
+        statusText.setPadding(0, 24, 0, 0);
 
         layout.addView(title);
         layout.addView(wifiStatus);
         layout.addView(castBtn);
         layout.addView(mediaBtn);
-        layout.addView(selectedMediaText);
+        layout.addView(shareSelectedBtn);
+        layout.addView(statusText);
 
         setContentView(layout);
+    }
+
+    private void openGalleryOrFiles() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("*/*");
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(Intent.createChooser(intent, "Select Media"), PICK_MEDIA_REQUEST);
+        } catch (Exception e) {
+            statusText.setText("Error: " + e.getMessage());
+            Toast.makeText(this, "Cannot open gallery", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void shareChosenMedia() {
+        if (selectedUri == null) {
+            Toast.makeText(this, "Please select a file first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent shareIntent = new Intent(Intent.ACTION_SEND);
+            shareIntent.setType("*/*");
+            shareIntent.putExtra(Intent.EXTRA_STREAM, selectedUri);
+            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(shareIntent, "Share File"));
+        } catch (Exception e) {
+            statusText.setText("Share error: " + e.getMessage());
+            Toast.makeText(this, "Cannot share file", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_MEDIA_REQUEST && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getData();
+            if (uri != null) {
+                selectedUri = uri;
+                statusText.setText("Selected: " + uri.getLastPathSegment());
+                shareSelectedBtn.setVisibility(View.VISIBLE);
+            }
+        }
     }
 
     private String getWifiText() {
