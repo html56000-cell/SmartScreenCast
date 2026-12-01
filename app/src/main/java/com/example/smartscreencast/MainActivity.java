@@ -15,6 +15,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.util.Enumeration;
+import java.util.Locale;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -39,7 +44,7 @@ public class MainActivity extends AppCompatActivity {
         title.setGravity(Gravity.CENTER);
 
         TextView wifiStatus = new TextView(this);
-        wifiStatus.setText(getWifiText());
+        wifiStatus.setText(getWifiAndIpText());
         wifiStatus.setTextSize(15f);
         wifiStatus.setTextColor(Color.DKGRAY);
         wifiStatus.setGravity(Gravity.CENTER);
@@ -110,17 +115,44 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private String getWifiText() {
+    private String getWifiAndIpText() {
+        String wifiPart = "Wi-Fi: unavailable";
         try {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             if (wm != null && wm.isWifiEnabled()) {
                 WifiInfo info = wm.getConnectionInfo();
                 String ssid = (info != null && info.getSSID() != null) ? info.getSSID() : "Connected";
-                return "Wi-Fi: " + ssid;
+                wifiPart = "Wi-Fi: " + ssid;
+            } else {
+                wifiPart = "Wi-Fi is OFF";
             }
-            return "Wi-Fi is OFF";
         } catch (Exception e) {
-            return "Wi-Fi status unavailable";
+            wifiPart = "Wi-Fi status unavailable";
         }
+
+        String ip = getLocalIpv4Address();
+        return wifiPart + "\nLocal IP: " + (ip != null ? ip : "Not connected");
+    }
+
+    private String getLocalIpv4Address() {
+        try {
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                NetworkInterface ni = interfaces.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                Enumeration<InetAddress> addresses = ni.getInetAddresses();
+                while (addresses.hasMoreElements()) {
+                    InetAddress addr = addresses.nextElement();
+                    if (!addr.isLoopbackAddress() && addr instanceof Inet4Address) {
+                        String host = addr.getHostAddress();
+                        if (host != null && !host.startsWith("127.")) {
+                            return host;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 }
