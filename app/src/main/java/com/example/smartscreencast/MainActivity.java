@@ -61,6 +61,7 @@ public class MainActivity extends AppCompatActivity {
     private String selectedFileName = "None";
     private String selectedMimeType = "application/octet-stream";
     private String currentServerUrl = "";
+    private long mediaVersion = 0L;
 
     private ServerSocket serverSocket;
     private volatile boolean isServerRunning = false;
@@ -221,7 +222,7 @@ public class MainActivity extends AppCompatActivity {
         currentServerUrl = "http://" + phoneIp + ":" + SERVER_PORT + "/";
         localLinkBtn.setText("Stop Local Media Link");
         copyLinkBtn.setVisibility(View.VISIBLE);
-        statusText.setText("Open in Samsung TV Browser:\n" + currentServerUrl + "\nFile: " + selectedFileName);
+        statusText.setText("Auto-Refresh Browser Link:\n" + currentServerUrl + "\nFile: " + selectedFileName);
 
         new Thread(() -> {
             try {
@@ -272,17 +273,48 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
 
+            if (requestLine.contains(" /version")) {
+                String body = String.valueOf(mediaVersion);
+                byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+                String resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=UTF-8\r\n"
+                    + "Cache-Control: no-store\r\nContent-Length: " + bodyBytes.length + "\r\nConnection: close\r\n\r\n";
+                out.write(resp.getBytes(StandardCharsets.UTF_8));
+                if (!isHead) {
+                    out.write(bodyBytes);
+                }
+                out.flush();
+                return;
+            }
+
             if (requestLine.contains(" / ") || requestLine.contains(" /index")) {
-                String html = "<html><body style='background:#111;color:#fff;text-align:center;font-family:sans-serif;'>"
-                    + "<h2>Smart Screen Cast</h2>"
+                String mediaTag;
+                if (selectedMimeType.startsWith("image/")) {
+                    mediaTag = "<img src='/media?v=" + mediaVersion + "' style='max-width:95%;max-height:80vh;'/>";
+                } else if (selectedMimeType.startsWith("audio/")) {
+                    mediaTag = "<audio src='/media?v=" + mediaVersion + "' controls autoplay loop style='width:90%;margin-top:30px;'></audio>";
+                } else {
+                    mediaTag = "<video src='/media?v=" + mediaVersion + "' controls autoplay loop playsinline style='max-width:95%;max-height:80vh;'></video>";
+                }
+
+                String html = "<html><head><meta charset='UTF-8'></head>"
+                    + "<body style='background:#111;color:#fff;text-align:center;font-family:sans-serif;'>"
+                    + "<h2>Smart Screen Cast (Auto Sync)</h2>"
                     + "<p>" + escapeHtml(selectedFileName) + "</p>"
-                    + (selectedMimeType.startsWith("image/")
-                        ? "<img src='/media' style='max-width:95%;max-height:80vh;'/>"
-                        : "<video src='/media' controls autoplay style='max-width:95%;max-height:80vh;'></video>")
+                    + "<div id='mediaBox'>" + mediaTag + "</div>"
+                    + "<script>"
+                    + "var currentVer = '" + mediaVersion + "';"
+                    + "setInterval(function(){"
+                    + "  fetch('/version?t=' + Date.now(), {cache:'no-store'})"
+                    + "    .then(function(r){ return r.text(); })"
+                    + "    .then(function(v){ if(v && v.trim() !== currentVer){ location.reload(); } })"
+                    + "    .catch(function(){});"
+                    + "}, 2000);"
+                    + "</script>"
                     + "</body></html>";
+
                 byte[] htmlBytes = html.getBytes(StandardCharsets.UTF_8);
                 String respHeaders = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n"
-                    + "Content-Length: " + htmlBytes.length + "\r\nConnection: close\r\n\r\n";
+                    + "Cache-Control: no-store\r\nContent-Length: " + htmlBytes.length + "\r\nConnection: close\r\n\r\n";
                 out.write(respHeaders.getBytes(StandardCharsets.UTF_8));
                 if (!isHead) {
                     out.write(htmlBytes);
@@ -302,6 +334,7 @@ public class MainActivity extends AppCompatActivity {
                 StringBuilder headers = new StringBuilder();
                 headers.append("HTTP/1.1 200 OK\r\n");
                 headers.append("Content-Type: ").append(selectedMimeType).append("\r\n");
+                headers.append("Cache-Control: no-store\r\n");
                 if (length > 0) {
                     headers.append("Content-Length: ").append(length).append("\r\n");
                 }
@@ -366,6 +399,7 @@ public class MainActivity extends AppCompatActivity {
     private void clearMediaSelection() {
         stopLocalMediaServer();
         currentServerUrl = "";
+        mediaVersion = 0L;
         localLinkBtn.setText("Start Local Media Link");
         localLinkBtn.setVisibility(View.GONE);
         copyLinkBtn.setVisibility(View.GONE);
@@ -440,6 +474,7 @@ public class MainActivity extends AppCompatActivity {
         if (requestCode == PICK_MEDIA_REQUEST && resultCode == RESULT_OK && data != null) {
             Uri uri = data.getData();
             if (uri != null) {
+                boolean wasRunning = isServerRunning;
                 stopLocalMediaServer();
                 currentServerUrl = "";
                 localLinkBtn.setText("Start Local Media Link");
@@ -449,6 +484,7 @@ public class MainActivity extends AppCompatActivity {
                 selectedFileName = getFileName(uri);
                 String mime = getContentResolver().getType(uri);
                 selectedMimeType = (mime != null && !mime.isEmpty()) ? mime : "application/octet-stream";
+                mediaVersion = System.currentTimeMillis();
 
                 if (selectedMimeType.startsWith("image/")) {
                     previewImage.setVisibility(View.VISIBLE);
@@ -468,6 +504,11 @@ public class MainActivity extends AppCompatActivity {
                 localLinkBtn.setVisibility(View.VISIBLE);
                 clearSelectionBtn.setVisibility(View.VISIBLE);
                 statusText.setText("Selected: " + selectedFileName + "\nType: " + selectedMimeType);
+
+                String phoneIp = getLocalIpv4Address();
+                if (wasRunning && phoneIp != null) {
+                    startLocalMediaServer(phoneIp);
+                }
             }
         }
     }
