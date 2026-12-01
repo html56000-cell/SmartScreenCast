@@ -1,9 +1,12 @@
 package com.example.smartscreencast;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -26,14 +29,23 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
 
 public class MainActivity extends AppCompatActivity {
 
     private static final int PICK_MEDIA_REQUEST = 101;
+    private static final int SERVER_PORT = 8080;
     private static final String PREFS_NAME = "SmartScreenCastPrefs";
     private static final String KEY_TV_IP = "saved_tv_ip";
 
@@ -42,8 +54,16 @@ public class MainActivity extends AppCompatActivity {
     private EditText tvIpInput;
     private ImageView previewImage;
     private Button clearSelectionBtn;
+    private Button localLinkBtn;
+    private Button copyLinkBtn;
+
     private Uri selectedUri;
     private String selectedFileName = "None";
+    private String selectedMimeType = "application/octet-stream";
+    private String currentServerUrl = "";
+
+    private ServerSocket serverSocket;
+    private volatile boolean isServerRunning = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -108,6 +128,16 @@ public class MainActivity extends AppCompatActivity {
         mediaBtn.setText("Share Media");
         mediaBtn.setOnClickListener(v -> openGalleryOrFiles());
 
+        localLinkBtn = new Button(this);
+        localLinkBtn.setText("Start Local Media Link");
+        localLinkBtn.setVisibility(View.GONE);
+        localLinkBtn.setOnClickListener(v -> toggleLocalMediaServer());
+
+        copyLinkBtn = new Button(this);
+        copyLinkBtn.setText("Copy TV Link");
+        copyLinkBtn.setVisibility(View.GONE);
+        copyLinkBtn.setOnClickListener(v -> copyCurrentLink());
+
         clearSelectionBtn = new Button(this);
         clearSelectionBtn.setText("Clear Selection");
         clearSelectionBtn.setVisibility(View.GONE);
@@ -122,7 +152,7 @@ public class MainActivity extends AppCompatActivity {
         previewImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
 
         statusText = new TextView(this);
-        statusText.setText("Ready for TV / Media");
+        statusText.setText("Ready for Samsung TV / Media");
         statusText.setTextSize(14f);
         statusText.setTextColor(Color.BLUE);
         statusText.setGravity(Gravity.CENTER);
@@ -135,6 +165,8 @@ public class MainActivity extends AppCompatActivity {
         layout.addView(testTvBtn);
         layout.addView(castBtn);
         layout.addView(mediaBtn);
+        layout.addView(localLinkBtn);
+        layout.addView(copyLinkBtn);
         layout.addView(clearSelectionBtn);
         layout.addView(previewImage);
         layout.addView(statusText);
@@ -143,12 +175,181 @@ public class MainActivity extends AppCompatActivity {
         setContentView(scrollView);
     }
 
+    private void copyCurrentLink() {
+        if (currentServerUrl == null || currentServerUrl.isEmpty()) {
+            Toast.makeText(this, "Start local link first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                ClipData clip = ClipData.newPlainText("TV Media Link", currentServerUrl);
+                clipboard.setPrimaryClip(clip);
+                Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void toggleLocalMediaServer() {
+        if (isServerRunning) {
+            stopLocalMediaServer();
+            localLinkBtn.setText("Start Local Media Link");
+            copyLinkBtn.setVisibility(View.GONE);
+            currentServerUrl = "";
+            statusText.setText("Local media link stopped");
+            return;
+        }
+
+        if (selectedUri == null) {
+            Toast.makeText(this, "Select media first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        String phoneIp = getLocalIpv4Address();
+        if (phoneIp == null) {
+            statusText.setText("Connect to Wi-Fi first to get Phone IP");
+            Toast.makeText(this, "No Phone IP found", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        startLocalMediaServer(phoneIp);
+    }
+
+    private void startLocalMediaServer(String phoneIp) {
+        isServerRunning = true;
+        currentServerUrl = "http://" + phoneIp + ":" + SERVER_PORT + "/";
+        localLinkBtn.setText("Stop Local Media Link");
+        copyLinkBtn.setVisibility(View.VISIBLE);
+        statusText.setText("Open in Samsung TV Browser:\n" + currentServerUrl + "\nFile: " + selectedFileName);
+
+        new Thread(() -> {
+            try {
+                serverSocket = new ServerSocket(SERVER_PORT);
+                while (isServerRunning && serverSocket != null && !serverSocket.isClosed()) {
+                    Socket client = serverSocket.accept();
+                    handleClientRequest(client);
+                }
+            } catch (Exception e) {
+                if (isServerRunning) {
+                    runOnUiThread(() -> statusText.setText("Server error: " + e.getMessage()));
+                }
+            } finally {
+                stopLocalMediaServer();
+            }
+        }).start();
+    }
+
+    private long getMediaLength(Uri uri) {
+        try (AssetFileDescriptor afd = getContentResolver().openAssetFileDescriptor(uri, "r")) {
+            if (afd != null && afd.getLength() > 0) {
+                return afd.getLength();
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    private void handleClientRequest(Socket client) {
+        try (Socket socket = client;
+             BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+             OutputStream rawOut = socket.getOutputStream();
+             BufferedOutputStream out = new BufferedOutputStream(rawOut)) {
+
+            String requestLine = reader.readLine();
+            if (requestLine == null) return;
+            boolean isHead = requestLine.startsWith("HEAD ");
+
+            String headerLine;
+            while ((headerLine = reader.readLine()) != null && !headerLine.isEmpty()) {
+                // Consume request headers
+            }
+
+            if (selectedUri == null) {
+                String notReady = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nNo media selected";
+                out.write(notReady.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                return;
+            }
+
+            if (requestLine.contains(" / ") || requestLine.contains(" /index")) {
+                String html = "<html><body style='background:#111;color:#fff;text-align:center;font-family:sans-serif;'>"
+                    + "<h2>Smart Screen Cast</h2>"
+                    + "<p>" + escapeHtml(selectedFileName) + "</p>"
+                    + (selectedMimeType.startsWith("image/")
+                        ? "<img src='/media' style='max-width:95%;max-height:80vh;'/>"
+                        : "<video src='/media' controls autoplay style='max-width:95%;max-height:80vh;'></video>")
+                    + "</body></html>";
+                byte[] htmlBytes = html.getBytes(StandardCharsets.UTF_8);
+                String respHeaders = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\n"
+                    + "Content-Length: " + htmlBytes.length + "\r\nConnection: close\r\n\r\n";
+                out.write(respHeaders.getBytes(StandardCharsets.UTF_8));
+                if (!isHead) {
+                    out.write(htmlBytes);
+                }
+                out.flush();
+                return;
+            }
+
+            long length = getMediaLength(selectedUri);
+            try (InputStream in = getContentResolver().openInputStream(selectedUri)) {
+                if (in == null) {
+                    String err = "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\nCannot open file";
+                    out.write(err.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    return;
+                }
+                StringBuilder headers = new StringBuilder();
+                headers.append("HTTP/1.1 200 OK\r\n");
+                headers.append("Content-Type: ").append(selectedMimeType).append("\r\n");
+                if (length > 0) {
+                    headers.append("Content-Length: ").append(length).append("\r\n");
+                }
+                headers.append("Access-Control-Allow-Origin: *\r\n");
+                headers.append("Connection: close\r\n\r\n");
+                out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
+
+                if (!isHead) {
+                    byte[] buffer = new byte[16384];
+                    int bytesRead;
+                    while ((bytesRead = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, bytesRead);
+                    }
+                }
+                out.flush();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopLocalMediaServer() {
+        isServerRunning = false;
+        try {
+            if (serverSocket != null && !serverSocket.isClosed()) {
+                serverSocket.close();
+            }
+        } catch (Exception ignored) {
+        }
+        serverSocket = null;
+    }
+
+    private String escapeHtml(String text) {
+        if (text == null) return "";
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
         if (tvIpInput != null) {
             saveTvIp(tvIpInput.getText().toString().trim());
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopLocalMediaServer();
+        super.onDestroy();
     }
 
     private void saveTvIp(String ip) {
@@ -163,12 +364,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void clearMediaSelection() {
+        stopLocalMediaServer();
+        currentServerUrl = "";
+        localLinkBtn.setText("Start Local Media Link");
+        localLinkBtn.setVisibility(View.GONE);
+        copyLinkBtn.setVisibility(View.GONE);
         selectedUri = null;
         selectedFileName = "None";
+        selectedMimeType = "application/octet-stream";
         previewImage.setImageDrawable(null);
         previewImage.setVisibility(View.GONE);
         clearSelectionBtn.setVisibility(View.GONE);
-        statusText.setText("Selection cleared. Ready for TV / Media");
+        statusText.setText("Selection cleared. Ready for Samsung TV / Media");
     }
 
     private void checkTvReachability() {
@@ -233,14 +440,20 @@ public class MainActivity extends AppCompatActivity {
         if (requestCode == PICK_MEDIA_REQUEST && resultCode == RESULT_OK && data != null) {
             Uri uri = data.getData();
             if (uri != null) {
+                stopLocalMediaServer();
+                currentServerUrl = "";
+                localLinkBtn.setText("Start Local Media Link");
+                copyLinkBtn.setVisibility(View.GONE);
+
                 selectedUri = uri;
                 selectedFileName = getFileName(uri);
                 String mime = getContentResolver().getType(uri);
+                selectedMimeType = (mime != null && !mime.isEmpty()) ? mime : "application/octet-stream";
 
-                if (mime != null && mime.startsWith("image/")) {
+                if (selectedMimeType.startsWith("image/")) {
                     previewImage.setVisibility(View.VISIBLE);
                     previewImage.setImageURI(uri);
-                } else if (mime != null && mime.startsWith("video/")) {
+                } else if (selectedMimeType.startsWith("video/")) {
                     Bitmap frame = getVideoFrame(uri);
                     if (frame != null) {
                         previewImage.setVisibility(View.VISIBLE);
@@ -252,8 +465,9 @@ public class MainActivity extends AppCompatActivity {
                     previewImage.setVisibility(View.GONE);
                 }
 
+                localLinkBtn.setVisibility(View.VISIBLE);
                 clearSelectionBtn.setVisibility(View.VISIBLE);
-                statusText.setText("Selected: " + selectedFileName + "\nType: " + (mime != null ? mime : "Unknown"));
+                statusText.setText("Selected: " + selectedFileName + "\nType: " + selectedMimeType);
             }
         }
     }
