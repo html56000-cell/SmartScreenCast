@@ -1,15 +1,20 @@
 package com.example.smartscreencast;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -19,12 +24,12 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.util.Enumeration;
-import java.util.Locale;
 
 public class MainActivity extends AppCompatActivity {
 
     private static final int PICK_MEDIA_REQUEST = 101;
     private TextView statusText;
+    private ImageView previewImage;
     private Uri selectedUri;
 
     @Override
@@ -48,7 +53,7 @@ public class MainActivity extends AppCompatActivity {
         wifiStatus.setTextSize(15f);
         wifiStatus.setTextColor(Color.DKGRAY);
         wifiStatus.setGravity(Gravity.CENTER);
-        wifiStatus.setPadding(0, 16, 0, 28);
+        wifiStatus.setPadding(0, 16, 0, 24);
 
         Button castBtn = new Button(this);
         castBtn.setText("Start Screen Cast");
@@ -58,17 +63,26 @@ public class MainActivity extends AppCompatActivity {
         mediaBtn.setText("Share Media");
         mediaBtn.setOnClickListener(v -> openGalleryOrFiles());
 
+        previewImage = new ImageView(this);
+        previewImage.setVisibility(View.GONE);
+        previewImage.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams imgParams = new LinearLayout.LayoutParams(360, 260);
+        imgParams.setMargins(0, 20, 0, 12);
+        previewImage.setLayoutParams(imgParams);
+        previewImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+
         statusText = new TextView(this);
         statusText.setText("Ready for TV / Media");
         statusText.setTextSize(14f);
         statusText.setTextColor(Color.BLUE);
         statusText.setGravity(Gravity.CENTER);
-        statusText.setPadding(0, 24, 0, 0);
+        statusText.setPadding(0, 16, 0, 0);
 
         layout.addView(title);
         layout.addView(wifiStatus);
         layout.addView(castBtn);
         layout.addView(mediaBtn);
+        layout.addView(previewImage);
         layout.addView(statusText);
 
         setContentView(layout);
@@ -110,9 +124,37 @@ public class MainActivity extends AppCompatActivity {
             Uri uri = data.getData();
             if (uri != null) {
                 selectedUri = uri;
-                statusText.setText("Ready for TV: " + uri.getLastPathSegment());
+                String name = getFileName(uri);
+                String mime = getContentResolver().getType(uri);
+                if (mime != null && mime.startsWith("image/")) {
+                    previewImage.setVisibility(View.VISIBLE);
+                    previewImage.setImageURI(uri);
+                } else {
+                    previewImage.setVisibility(View.GONE);
+                }
+                statusText.setText("Selected: " + name + "\nType: " + (mime != null ? mime : "Unknown"));
             }
         }
+    }
+
+    private String getFileName(Uri uri) {
+        String result = uri.getLastPathSegment();
+        try {
+            ContentResolver resolver = getContentResolver();
+            Cursor cursor = resolver.query(uri, null, null, null, null);
+            if (cursor != null) {
+                int nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (nameIndex >= 0 && cursor.moveToFirst()) {
+                    String displayName = cursor.getString(nameIndex);
+                    if (displayName != null && !displayName.isEmpty()) {
+                        result = displayName;
+                    }
+                }
+                cursor.close();
+            }
+        } catch (Exception ignored) {
+        }
+        return result != null ? result : "Media file";
     }
 
     private String getWifiAndIpText() {
