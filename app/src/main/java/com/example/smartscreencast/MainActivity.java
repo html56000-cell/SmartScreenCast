@@ -4,7 +4,9 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
@@ -126,13 +128,38 @@ public class MainActivity extends AppCompatActivity {
                 selectedUri = uri;
                 String name = getFileName(uri);
                 String mime = getContentResolver().getType(uri);
+
                 if (mime != null && mime.startsWith("image/")) {
                     previewImage.setVisibility(View.VISIBLE);
                     previewImage.setImageURI(uri);
+                } else if (mime != null && mime.startsWith("video/")) {
+                    Bitmap frame = getVideoFrame(uri);
+                    if (frame != null) {
+                        previewImage.setVisibility(View.VISIBLE);
+                        previewImage.setImageBitmap(frame);
+                    } else {
+                        previewImage.setVisibility(View.GONE);
+                    }
                 } else {
                     previewImage.setVisibility(View.GONE);
                 }
+
                 statusText.setText("Selected: " + name + "\nType: " + (mime != null ? mime : "Unknown"));
+            }
+        }
+    }
+
+    private Bitmap getVideoFrame(Uri uri) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(this, uri);
+            return retriever.getFrameAtTime();
+        } catch (Exception e) {
+            return null;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
             }
         }
     }
