@@ -7,8 +7,6 @@
 
     <application
         android:allowBackup="true"
-        android:icon="@drawable/ic_tv_cast"
-        android:roundIcon="@drawable/ic_tv_cast"
         android:label="Smart Screen Cast"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.Light.NoActionBar"
